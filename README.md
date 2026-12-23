@@ -29,6 +29,15 @@ Use any host that runs a Dockerfile and gives you a **persistent disk or volume*
 | `DATA_DIR` | Folder for the database | `./data` (`/data` in Docker) |
 | `TRUST_PROXY` | `1` when behind an HTTPS proxy | off |
 
+## Install it on a phone
+
+Needs the app to be online over HTTPS first. Open the link, then:
+
+- Android: tap **Install app**, or the browser menu, then **Add to Home screen**.
+- iPhone: in Safari, tap **Share**, then **Add to Home Screen**.
+
+Install from `/` for the customer app and from `/admin` for the washer app.
+
 ## Not included
 
 Online card payment, and text or email alerts. The washer page checks for new jobs every 15 seconds while it is open.

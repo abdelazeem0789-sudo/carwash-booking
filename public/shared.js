@@ -18,3 +18,11 @@ export async function api(path, body, method = body ? 'POST' : 'GET') {
   if (!r.ok) throw Object.assign(new Error(data.error || 'Something went wrong. Try again.'), { status: r.status });
   return data;
 }
+
+// Browsers that support installing fire this event; iPhones use Share, Add to Home Screen instead.
+addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  const b = $('#install');
+  b.hidden = false;
+  b.onclick = async () => { b.hidden = true; await e.prompt(); };
+});

@@ -291,8 +291,19 @@ export function createApp({ dbFile, password, trustProxy = false, now = () => ne
     throw new Bad('Not found.', 404);
   }
 
-  const PAGES = { '/': 'index.html', '/admin': 'admin.html', '/style.css': 'style.css', '/shared.js': 'shared.js', '/book.js': 'book.js', '/admin.js': 'admin.js' };
-  const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript' };
+  const PAGES = { '/': 'index.html', '/admin': 'admin.html', '/style.css': 'style.css', '/shared.js': 'shared.js', '/book.js': 'book.js', '/admin.js': 'admin.js',
+    '/icon-180.png': 'icon-180.png', '/icon-192.png': 'icon-192.png', '/icon-512.png': 'icon-512.png' };
+  const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png' };
+  // Built per request so the installed app carries the business name from Settings.
+  const manifest = (admin) => {
+    const { name } = settings();
+    return {
+      id: admin ? '/admin' : '/', start_url: admin ? '/admin' : '/', scope: '/', display: 'standalone',
+      name: admin ? `${name} washer` : name, short_name: admin ? 'Washer' : name,
+      background_color: '#edf3f1', theme_color: '#0d3b3a',
+      icons: [192, 512].flatMap((n) => ['any', 'maskable'].map((purpose) => ({ src: `/icon-${n}.png`, sizes: `${n}x${n}`, type: 'image/png', purpose }))),
+    };
+  };
 
   const server = http.createServer(async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -305,9 +316,13 @@ export function createApp({ dbFile, password, trustProxy = false, now = () => ne
         res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
         return res.end(JSON.stringify(out));
       }
+      if (['/app.webmanifest', '/washer.webmanifest'].includes(url.pathname)) {
+        res.writeHead(200, { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'no-cache' });
+        return res.end(JSON.stringify(manifest(url.pathname === '/washer.webmanifest')));
+      }
       const file = Object.hasOwn(PAGES, url.pathname) && PAGES[url.pathname];
       if (!file) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Page not found'); }
-      res.writeHead(200, { 'Content-Type': `${TYPES[path.extname(file)]}; charset=utf-8`, 'Cache-Control': 'no-cache' });
+      res.writeHead(200, { 'Content-Type': file.endsWith('.png') ? TYPES['.png'] : `${TYPES[path.extname(file)]}; charset=utf-8`, 'Cache-Control': 'no-cache' });
       res.end(fs.readFileSync(path.join(ROOT, 'public', file)));
     } catch (e) {
       if (!(e instanceof Bad)) console.error(e);

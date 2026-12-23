@@ -17,7 +17,7 @@ async function start(t) {
   await call('login', { password: 'pw' });
   const { settings } = await call('admin/settings');
   await call('admin/settings', { ...settings, timezone: 'UTC' });
-  return { call, clock, settings: { ...settings, timezone: 'UTC' } };
+  return { base: `http://localhost:${app.address().port}`, call, clock, settings: { ...settings, timezone: 'UTC' } };
 }
 const job = { serviceId: 2, size: 'suv', addonIds: [4], place: 'mobile', date: '2030-01-08', time: '10:00', address: '1 Road', name: 'A', phone: '0100000000', vehicle: 'Red', total: 1 };
 
@@ -74,4 +74,14 @@ test('washer moves a job along and the customer sees it', async (t) => {
   await call(`admin/jobs/${jobs[0].id}`, { status: 'washing' });
   assert.equal((await call(`bookings/${token}`)).status, 'washing');
   assert.equal((await call(`bookings/${token}/cancel`, {})).status, 409);
+});
+
+test('customer and washer apps are installable under the business name', async (t) => {
+  const { base } = await start(t);
+  for (const [path, url] of [['app', '/'], ['washer', '/admin']]) {
+    const m = await (await fetch(`${base}/${path}.webmanifest`)).json();
+    assert.equal(m.start_url, url);
+    assert.match(m.name, /^My Car Wash/);
+    for (const i of m.icons) assert.equal((await fetch(base + i.src)).headers.get('content-type'), 'image/png');
+  }
 });
