@@ -1,1 +1,40 @@
-# carwash-booking
+# Car wash booking
+
+- `/` is the page customers use to book, follow and cancel a wash.
+- `/admin` is the washer's page: jobs, prices, settings.
+
+## Run it
+
+Needs Node.js 22.13 or later. There is nothing to install.
+
+```bash
+ADMIN_PASSWORD='choose-a-long-password' npm start
+```
+
+Open http://localhost:3000/admin, then set your business name, phone, currency, **time zone**, hours and prices. The starting prices are examples.
+
+## Put it online
+
+Use any host that runs a Dockerfile and gives you a **persistent disk or volume**. Without one, bookings are lost at each restart.
+
+1. Mount the disk at `/data`.
+2. Set `ADMIN_PASSWORD`.
+3. Set `TRUST_PROXY=1` if the host puts its own HTTPS proxy in front of the app (most do). Leave it unset otherwise.
+4. Run one instance only. Bookings are kept in one SQLite file, `/data/carwash.db`. Back that file up.
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `ADMIN_PASSWORD` | Washer page password | Random, printed at each start |
+| `PORT` | Port to listen on | 3000 (8080 in Docker) |
+| `DATA_DIR` | Folder for the database | `./data` (`/data` in Docker) |
+| `TRUST_PROXY` | `1` when behind an HTTPS proxy | off |
+
+## Not included
+
+Online card payment, and text or email alerts. The washer page checks for new jobs every 15 seconds while it is open.
+
+## Test
+
+```bash
+npm test
+```
