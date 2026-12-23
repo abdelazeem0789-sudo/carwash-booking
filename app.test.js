@@ -85,3 +85,14 @@ test('customer and washer apps are installable under the business name', async (
     for (const i of m.icons) assert.equal((await fetch(base + i.src)).headers.get('content-type'), 'image/png');
   }
 });
+
+test('attempt limits are per visitor address behind a proxy', async (t) => {
+  const app = createApp({ dbFile: ':memory:', password: 'pw', trustProxy: true, ipHeader: 'x-real-ip' });
+  await new Promise((r) => app.listen(0, r));
+  t.after(() => { app.closeAllConnections(); app.close(); });
+  const login = async (ip) => (await fetch(`http://localhost:${app.address().port}/api/login`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Real-IP': ip }, body: '{"password":"no"}' })).status;
+  for (let i = 0; i < 10; i++) assert.equal(await login('1.1.1.1'), 401);
+  assert.equal(await login('1.1.1.1'), 429);
+  assert.equal(await login('2.2.2.2'), 401);
+});

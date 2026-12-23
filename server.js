@@ -61,7 +61,7 @@ const int = (v, label, min, max) => {
   return v;
 };
 
-export function createApp({ dbFile, password, trustProxy = false, now = () => new Date() }) {
+export function createApp({ dbFile, password, trustProxy = false, ipHeader = 'x-forwarded-for', now = () => new Date() }) {
   const db = new DatabaseSync(dbFile);
   db.exec(`
     PRAGMA journal_mode = WAL;
@@ -190,7 +190,7 @@ export function createApp({ dbFile, password, trustProxy = false, now = () => ne
   async function api(req, res, url) {
     const p = url.pathname;
     const key = `${req.method} ${p}`;
-    const ip = (trustProxy && req.headers['x-forwarded-for']?.split(',').at(-1).trim()) || req.socket.remoteAddress;
+    const ip = (trustProxy && req.headers[ipHeader]?.split(',').at(-1).trim()) || req.socket.remoteAddress;
     let body = {};
     if (req.method !== 'GET') {
       // Requiring JSON makes browsers preflight cross-site calls, which this server never allows.
@@ -344,6 +344,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.log(`ADMIN_PASSWORD is not set. Password for this run only: ${password}`);
   }
   const port = Number(process.env.PORT) || 3000;
-  createApp({ dbFile: path.join(dir, 'carwash.db'), password, trustProxy: process.env.TRUST_PROXY === '1' })
+  // Railway documents X-Real-IP as the visitor's address; it does not document X-Forwarded-For.
+  const ipHeader = process.env.RAILWAY_ENVIRONMENT_NAME ? 'x-real-ip' : 'x-forwarded-for';
+  createApp({ dbFile: path.join(dir, 'carwash.db'), password, trustProxy: process.env.TRUST_PROXY === '1', ipHeader })
     .listen(port, () => console.log(`Booking page: http://localhost:${port}   Washer page: http://localhost:${port}/admin`));
 }

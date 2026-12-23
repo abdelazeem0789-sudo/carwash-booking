@@ -22,6 +22,13 @@ Use any host that runs a Dockerfile and gives you a **persistent disk or volume*
 3. Set `TRUST_PROXY=1` if the host puts its own HTTPS proxy in front of the app (most do). Leave it unset otherwise.
 4. Run one instance only. Bookings are kept in one SQLite file, `/data/carwash.db`. Back that file up.
 
+### Railway
+
+1. New project, from this GitHub repository. Railway finds the Dockerfile.
+2. Add a volume to the service with mount path `/data`.
+3. Add the variables `ADMIN_PASSWORD` and `TRUST_PROXY=1`, then deploy.
+4. In the service's Settings, under Networking, generate a domain.
+
 | Variable | Meaning | Default |
 | --- | --- | --- |
 | `ADMIN_PASSWORD` | Washer page password | Random, printed at each start |
