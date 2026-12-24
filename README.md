@@ -41,6 +41,8 @@ Use any host that runs a Dockerfile and gives you a **persistent disk or volume*
 
 Customers choose cash or, when `STRIPE_SECRET_KEY` is set, online payment on Stripe's checkout page: card, Apple Pay or Google Pay. Stripe shows the wallet buttons on devices that have one set up, as long as the wallets are on in your Stripe payment method settings. An unpaid card booking is released after about 30 minutes. Refund cancelled jobs from your Stripe dashboard. No webhook is needed.
 
+For bank transfer, enter your account on the washer page under Settings. Customers who choose it see the details after booking, and you mark the job as paid once the money arrives.
+
 ## Install it on a phone
 
 Needs the app to be online over HTTPS first. Open the link, then:

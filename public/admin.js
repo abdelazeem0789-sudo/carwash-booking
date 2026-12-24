@@ -31,8 +31,10 @@ function show(name) {
 
 const payment = (j) => {
   const closed = ['cancelled', 'no_show'].includes(j.status);
+  if (j.paid && j.pay === 'bank') return j.status === 'cancelled' ? 'Paid by bank, send it back' : 'Paid by bank';
   if (j.paid) return j.status === 'cancelled' ? 'Paid online, refund in Stripe' : 'Paid online';
   if (closed) return '';
+  if (j.pay === 'bank') return 'Bank transfer not received';
   return j.pay === 'online' ? 'Card payment not finished' : 'Cash';
 };
 const next = (j) => ({
@@ -76,6 +78,7 @@ async function jobs() {
         <div class="act"><b class="price">${esc(money(j.total, j.currency))}</b>
           ${payment(j) ? `<span class="tag">${payment(j)}</span>` : ''}
           ${n ? `<button class="primary" data-id="${j.id}" data-to="${n[0]}">${n[1]}</button>` : ''}
+          ${j.pay === 'bank' && (j.paid || !['cancelled', 'no_show'].includes(j.status)) ? `<button class="${j.paid ? 'quiet' : ''}" data-paid="${j.id}" data-value="${j.paid ? '' : '1'}">${j.paid ? 'Not paid after all' : 'Mark as paid'}</button>` : ''}
           ${b ? `<button class="quiet" data-id="${j.id}" data-to="${b}">Undo</button>` : ''}
           ${j.status === 'booked' ? `<button class="quiet" data-id="${j.id}" data-to="no_show" data-ask="Mark this customer as a no-show?">No-show</button><button class="quiet" data-id="${j.id}" data-to="cancelled" data-ask="Cancel this job? Call the customer to tell them.">Cancel</button>` : ''}</div></article>`;
     }).join('') : '<p class="empty">No jobs on this day. Share your booking page to get some.</p>'}
@@ -90,6 +93,12 @@ async function jobs() {
   $('#next').onclick = () => go(addDays(d.date, 1));
   $('#pick').onchange = (e) => go(e.target.value);
   main.querySelectorAll('[data-go]').forEach((b) => { b.onclick = () => go(b.dataset.go); });
+  main.querySelectorAll('[data-paid]').forEach((b) => {
+    b.onclick = async () => {
+      b.disabled = true;
+      try { await api(`admin/jobs/${b.dataset.paid}/paid`, { paid: !!b.dataset.value }); await jobs(); } catch (e) { b.disabled = false; fail(e); }
+    };
+  });
   main.querySelectorAll('[data-to]').forEach((b) => {
     b.onclick = async () => {
       if (b.dataset.ask && !confirm(b.dataset.ask)) return;
@@ -140,8 +149,11 @@ async function settings() {
       <div class="two">${field('Phone', 'phone', s.phone, 'type="tel" maxlength="40"')}${field('Currency code', 'currency', s.currency, 'required maxlength="3"')}</div>
       ${field('Shop address', 'address', s.address, 'maxlength="200"')}
       ${field('Time zone', 'timezone', s.timezone, 'required list="zones"')}<datalist id="zones">${Intl.supportedValuesOf('timeZone').map((z) => `<option value="${z}">`).join('')}</datalist></fieldset>
-    <fieldset><legend>Payment</legend><p>${online ? 'Customers can pay online (card, Apple Pay or Google Pay) or in cash. Online payments and refunds are in your Stripe dashboard.'
-      : 'Customers can only pay cash. To take cards, add the variable STRIPE_SECRET_KEY to the app and redeploy.'}</p></fieldset>
+    <fieldset><legend>Payment</legend><p>${online ? 'Card, Apple Pay and Google Pay are on. That money goes to the bank account set in your Stripe dashboard.'
+      : 'Card, Apple Pay and Google Pay are off. To turn them on, add the variable STRIPE_SECRET_KEY to the app and redeploy.'}</p>
+      <h3>Your bank details for transfers</h3><p class="muted">Customers who choose bank transfer see these after booking. Leave empty to turn bank transfer off.</p>
+      ${field('Account name', 'bankHolder', s.bankHolder, 'maxlength="80" autocomplete="off"')}
+      <div class="two">${field('Sort code (if your bank uses one)', 'bankSort', s.bankSort, 'maxlength="20" autocomplete="off"')}${field('Account number or IBAN', 'bankAccount', s.bankAccount, 'maxlength="40" autocomplete="off"')}</div></fieldset>
     <fieldset><legend>Where you wash</legend>${check('Customers bring the car to the shop', 'shop', s.shop)}${check('I go to the customer', 'mobile', s.mobile)}
       ${field('Travel fee', 'mobileFee', s.mobileFee / 100, 'type="number" min="0" step="0.01" required')}</fieldset>
     <fieldset><legend>Extra charge by vehicle size</legend><div class="two">${s.sizes.map((z) => field(esc(z.name), `size_${z.id}`, z.extra / 100, 'type="number" min="0" step="0.01" required')).join('')}</div></fieldset>
@@ -155,6 +167,7 @@ async function settings() {
     const v = Object.fromEntries(new FormData(e.target));
     try {
       await api('admin/settings', {
+        bankHolder: v.bankHolder, bankSort: v.bankSort, bankAccount: v.bankAccount,
         name: v.name, phone: v.phone, address: v.address, currency: v.currency, timezone: v.timezone, shop: !!v.shop, mobile: !!v.mobile,
         mobileFee: cents(v.mobileFee), capacity: Number(v.capacity), daysAhead: Number(v.daysAhead),
         sizes: s.sizes.map((z) => ({ id: z.id, extra: cents(v[`size_${z.id}`]) })),
