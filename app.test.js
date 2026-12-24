@@ -153,3 +153,14 @@ test('bank details are set by the owner and shown only to a customer paying by t
   await call('admin/logout', {});
   assert.equal((await call('admin/settings', { ...settings, bankAccount: '999' })).status, 401);
 });
+
+test('owner can delete a customer’s details once the job is closed', async (t) => {
+  const { call } = await start(t);
+  const { token } = await call('bookings', job);
+  const { ref } = await call(`bookings/${token}`);
+  assert.equal((await call(`admin/jobs/${ref}/details`, {}, 'DELETE')).status, 409);
+  await call(`bookings/${token}/cancel`, {});
+  const gone = await call(`admin/jobs/${ref}/details`, {}, 'DELETE');
+  assert.deepEqual([gone.name, gone.phone, gone.vehicle, gone.address, gone.total], ['', '', '', '', 5000]);
+  assert.equal((await call(`bookings/${token}`)).status, 404);
+});

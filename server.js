@@ -377,6 +377,17 @@ export function createApp({ dbFile, password, trustProxy = false, ipHeader = 'x-
         if (['cancelled', 'no_show'].includes(body.status)) await closePayment(b);
         return shape(getBooking(b.id));
       }
+      // For a customer who asks to be forgotten. The job stays, so the day's totals still add up.
+      if ((m = /^\/api\/admin\/jobs\/(\d+)\/details$/.exec(p)) && req.method === 'DELETE') {
+        const b = getBooking(Number(m[1]));
+        if (!b) throw new Bad('Job not found.', 404);
+        if (!['done', 'cancelled', 'no_show'].includes(b.status)) throw new Bad('Finish or cancel this job first.', 409);
+        await closePayment(b);
+        // A new token stops the customer's old link from opening it.
+        db.prepare(`UPDATE bookings SET name = '', phone = '', vehicle = '', notes = '', address = '', token = ? WHERE id = ?`)
+          .run(crypto.randomBytes(16).toString('base64url'), b.id);
+        return shape(getBooking(b.id));
+      }
       // The owner confirms a bank transfer after seeing it arrive.
       if ((m = /^\/api\/admin\/jobs\/(\d+)\/paid$/.exec(p)) && req.method === 'POST') {
         const b = getBooking(Number(m[1]));
@@ -431,6 +442,7 @@ export function createApp({ dbFile, password, trustProxy = false, ipHeader = 'x-
 <h2>Why</h2><p>To carry out your booking and to contact you about it. We do not sell your details or use them for advertising.</p>
 <h2>Who can see it</h2><p>${h(s.name)}, and the company that hosts this app for us. Anyone you give your booking link to can see that booking.</p>
 ${stripeKey ? '<h2>Card payments</h2><p>If you pay online, you pay by card, Apple Pay or Google Pay on a page run by Stripe, which processes the payment. We never see or keep your card number.</p>\n' : ''}${s.bankAccount ? '<h2>Bank transfers</h2><p>If you pay by bank transfer, your bank shows us the name on your account and the reference you use.</p>\n' : ''}<h2>Cookies</h2><p>Customers get no cookies. A sign-in cookie is used only on the staff page.</p>
+<p>Your phone or browser also remembers the links to your recent bookings, so you can find them again.</p>
 <h2>How long we keep it</h2><p>Bookings are kept until we delete them.</p>
 <h2>Your choices</h2><p>To see, correct or delete your details, ${contact}.</p></main></body></html>`;
   };

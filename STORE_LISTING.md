@@ -17,9 +17,10 @@ Book your car wash in under a minute.
 - See the price before you book
 - Bring the car to us, or have us come to you
 - Pick a day and time, then follow or cancel your booking
+- Pay by cash, or online or by bank transfer where the business offers it
 
 No account needed.
 
 ## Data the app collects (for the store privacy forms)
 
-Name, phone number, address (only when we come to you), car and plate, and notes. Used to run the booking. Not used for ads or tracking, and not sold.
+Name, phone number, address (only when we come to you), car and plate, notes and payment status. Card details are entered on Stripe's page and never reach the app. Used to run the booking. Not used for ads or tracking, and not sold.

@@ -11,14 +11,22 @@ const radio = (name, value, checked, title, detail, price) => `
     <span class="pick-text"><b>${esc(title)}</b>${detail ? `<small>${esc(detail)}</small>` : ''}</span>
     ${price ? `<span class="price">${esc(price)}</span>` : ''}</label>`;
 
+// This phone's recent bookings, so a customer who closes the page can find theirs again.
+const saved = () => { try { return JSON.parse(localStorage.getItem('bookings')) || []; } catch { return []; } };
+function remember({ token, date, time }) {
+  try { localStorage.setItem('bookings', JSON.stringify([{ token, date, time }, ...saved().filter((b) => b.token !== token)].slice(0, 5))); } catch { /* private browsing */ }
+}
+
 function bookingPage() {
   const washes = services.filter((s) => s.kind === 'wash');
   const addons = services.filter((s) => s.kind === 'addon');
   if (!washes.length) { main.innerHTML = '<h1>Online booking is closed</h1><p>Please check back later.</p>'; return; }
   state = { pay: shop.online ? 'online' : 'cash', serviceId: washes[0].id, size: shop.sizes[0].id, addonIds: [], place: shop.shop ? 'shop' : 'mobile', date: shop.today, time: '' };
   const both = shop.shop && shop.mobile;
+  const mine = saved().filter((b) => b.date >= shop.today).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
   main.innerHTML = `
   <h1>Book a car wash</h1>
+  ${mine.length ? `<section class="share"><h2>Your bookings</h2><div class="row">${mine.map((b) => `<a class="button" href="#${esc(b.token)}">${esc(day(b.date, { weekday: 'short', day: 'numeric', month: 'short' }))}, ${esc(b.time)}</a>`).join('')}</div></section>` : ''}
   <form id="form" class="layout">
     <div class="steps">
       <fieldset><legend>Wash</legend>
@@ -80,6 +88,24 @@ function bookingPage() {
   });
   form.addEventListener('submit', submit);
   refresh();
+  openOnFreeDay();
+}
+
+// Late in the day, or on a day off, start the customer on the next day that has times.
+async function openOnFreeDay() {
+  const form = $('#form');
+  const start = state.date;
+  for (const input of [...form.querySelectorAll('[name=date]:not(:disabled)')].slice(0, 14)) {
+    const date = input.value;
+    let slots;
+    try { ({ slots } = await api('slots', { ...state, date })); } catch { break; }
+    if (state.date !== start || !form.isConnected) return; // the customer has chosen already
+    if (!slots.length) continue;
+    input.checked = true;
+    state.date = date;
+    refresh();
+    break;
+  }
   loadSlots();
 }
 
@@ -130,6 +156,7 @@ async function submit(e) {
   const f = new FormData(e.target);
   try {
     const { token, payUrl } = await api('bookings', { ...state, ...Object.fromEntries(['name', 'phone', 'vehicle', 'address', 'notes'].map((k) => [k, f.get(k)])) });
+    remember({ token, date: state.date, time: state.time });
     location.hash = token;
     if (payUrl) location.assign(payUrl);
   } catch (err) {
@@ -146,6 +173,7 @@ async function bookingStatus(token, quiet) {
     return;
   }
   if (location.hash.slice(1) !== token) return;
+  remember({ token, date: b.date, time: b.start });
   const steps = Object.keys(STEPS).filter((s) => s !== 'on_the_way' || b.place === 'mobile');
   const at = steps.indexOf(b.status);
   const closed = { cancelled: 'Booking cancelled', no_show: 'Marked as missed' }[b.status];
