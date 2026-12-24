@@ -96,3 +96,29 @@ test('attempt limits are per visitor address behind a proxy', async (t) => {
   assert.equal(await login('1.1.1.1'), 429);
   assert.equal(await login('2.2.2.2'), 401);
 });
+
+test('card payment: one checkout page, marked paid from Stripe, then no online cancel', async (t) => {
+  const sessions = {};
+  const stripe = async (path, params) => {
+    if (path === 'checkout/sessions') return (sessions.cs_1 = { id: 'cs_1', url: 'https://pay.test/1', status: 'open', payment_status: 'unpaid', amount: params['line_items[0][price_data][unit_amount]'] });
+    return sessions.cs_1;
+  };
+  const app = createApp({ dbFile: ':memory:', password: 'pw', stripe, now: () => new Date('2030-01-07T10:00:00Z') });
+  await new Promise((r) => app.listen(0, r));
+  t.after(() => { app.closeAllConnections(); app.close(); });
+  const call = async (path, body) => {
+    const r = await fetch(`http://localhost:${app.address().port}/api/${path}`, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+    return { http: r.status, ...(await r.json()) };
+  };
+  const { token } = await call('bookings', job);
+  assert.equal((await call(`bookings/${token}/pay`, {})).url, 'https://pay.test/1');
+  assert.equal((await call(`bookings/${token}/pay`, {})).url, 'https://pay.test/1');
+  assert.equal(sessions.cs_1.amount, '5000');
+  assert.equal((await call(`bookings/${token}`)).paid, '');
+  Object.assign(sessions.cs_1, { status: 'complete', payment_status: 'paid' });
+  const b = await call(`bookings/${token}`);
+  assert.equal(b.paid, 'online');
+  assert.equal(b.checkout, undefined);
+  assert.equal((await call(`bookings/${token}/cancel`, {})).http, 409);
+  assert.equal((await call(`bookings/${token}/pay`, {})).http, 409);
+});

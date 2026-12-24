@@ -2,6 +2,7 @@ import { $, esc, money, day, addDays, length, tel, api } from './shared.js';
 
 const main = $('#main');
 const LABEL = { booked: 'Booked', on_the_way: 'On the way', washing: 'Washing', done: 'Done', cancelled: 'Cancelled', no_show: 'No-show' };
+const PAID = { online: 'Paid online', cash: 'Paid cash', card: 'Paid by card' };
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 let tab = 'jobs', date = '', lastJobs = '';
 
@@ -56,7 +57,8 @@ async function jobs() {
       <input type="date" id="pick" value="${d.date}" aria-label="Go to date"></div>
     <section class="share"><h2>Customer app</h2><p><a href="/" target="_blank" rel="noopener">${esc(location.origin)}</a></p>
       <div class="row">${navigator.share ? '<button class="primary" id="share">Share link</button>' : ''}<button id="copy">Copy link</button><span id="copied" class="ok" role="status"></span></div></section>
-    <p class="muted">${live.length} ${live.length === 1 ? 'job' : 'jobs'}, ${esc(sums(live))} booked, ${esc(sums(live.filter((j) => j.status === 'done')))} finished</p>
+    <p class="muted">${live.length} ${live.length === 1 ? 'job' : 'jobs'}, ${esc(sums(live))} booked, ${esc(sums(live.filter((j) => j.status === 'done')))} finished, ${esc(sums(d.jobs.filter((j) => j.paid)))} paid</p>
+    <p class="muted">${d.onlinePay ? 'Online card payment is on.' : 'Online card payment is off until a Stripe key is added.'}</p>
     <p class="error" id="error" role="alert"></p>
     ${d.jobs.length ? d.jobs.map((j) => {
       const n = next(j), b = back(j);
@@ -68,6 +70,10 @@ async function jobs() {
           ${j.place === 'mobile' ? `<p><a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(j.address)}">${esc(j.address)}</a></p>` : '<p>At the shop</p>'}
           ${j.notes ? `<p class="note">${esc(j.notes)}</p>` : ''}</div>
         <div class="act"><b class="price">${esc(money(j.total, j.currency))}</b>
+          <span class="${j.paid ? 'ok' : 'muted'}">${PAID[j.paid] || (j.method === 'card' ? 'Card, not paid yet' : 'Will pay cash')}</span>
+          ${j.paid && ['cancelled', 'no_show'].includes(j.status) ? '<span class="error">Refund if due</span>' : ''}
+          ${!j.paid && !['cancelled', 'no_show'].includes(j.status) ? `<button data-pay="cash" data-job="${j.id}">Took cash</button><button data-pay="card" data-job="${j.id}">Took card</button>` : ''}
+          ${j.paid === 'cash' || j.paid === 'card' ? `<button class="quiet" data-pay="" data-job="${j.id}">Undo payment</button>` : ''}
           ${n ? `<button class="primary" data-id="${j.id}" data-to="${n[0]}">${n[1]}</button>` : ''}
           ${b ? `<button class="quiet" data-id="${j.id}" data-to="${b}">Undo</button>` : ''}
           ${j.status === 'booked' ? `<button class="quiet" data-id="${j.id}" data-to="no_show" data-ask="Mark this customer as a no-show?">No-show</button><button class="quiet" data-id="${j.id}" data-to="cancelled" data-ask="Cancel this job? Call the customer to tell them.">Cancel</button>` : ''}</div></article>`;
@@ -83,6 +89,12 @@ async function jobs() {
   $('#next').onclick = () => go(addDays(d.date, 1));
   $('#pick').onchange = (e) => go(e.target.value);
   main.querySelectorAll('[data-go]').forEach((b) => { b.onclick = () => go(b.dataset.go); });
+  main.querySelectorAll('[data-pay]').forEach((b) => {
+    b.onclick = async () => {
+      b.disabled = true;
+      try { await api(`admin/jobs/${b.dataset.job}/paid`, { paid: b.dataset.pay }); await jobs(); } catch (e) { b.disabled = false; fail(e); }
+    };
+  });
   main.querySelectorAll('[data-to]').forEach((b) => {
     b.onclick = async () => {
       if (b.dataset.ask && !confirm(b.dataset.ask)) return;

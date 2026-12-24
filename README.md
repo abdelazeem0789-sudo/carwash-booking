@@ -35,6 +35,7 @@ Use any host that runs a Dockerfile and gives you a **persistent disk or volume*
 | `PORT` | Port to listen on | 3000 (8080 in Docker) |
 | `DATA_DIR` | Folder for the database | `./data` (`/data` in Docker) |
 | `TRUST_PROXY` | `1` when behind an HTTPS proxy | off |
+| `STRIPE_SECRET_KEY` | Stripe secret key; turns on online card payment | off |
 
 ## Install it on a phone
 
@@ -47,7 +48,7 @@ Install from `/` for the customer app and from `/admin` for the washer app.
 
 ## Not included
 
-Online card payment, and text or email alerts. The washer page checks for new jobs every 15 seconds while it is open.
+Automatic refunds (make them in Stripe), and text or email alerts. The washer page checks for new jobs every 15 seconds while it is open.
 
 ## Test
 

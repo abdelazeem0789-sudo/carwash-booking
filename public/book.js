@@ -2,6 +2,7 @@ import { $, esc, money, day, addDays, length, tel, api } from './shared.js';
 
 const main = $('#main');
 let shop, services, state, slotRequest = 0;
+let online = false;
 const cash = (n) => money(n, shop.currency);
 
 const STEPS = { booked: 'Booked', on_the_way: 'On the way', washing: 'Washing', done: 'Done' };
@@ -49,11 +50,14 @@ function bookingPage() {
         <label class="field">Car and plate<input name="vehicle" required maxlength="80" placeholder="White Corolla, ABC 1234"></label>
         <label class="field">Notes (optional)<textarea name="notes" rows="2" maxlength="500"></textarea></label>
       </fieldset>
+      <fieldset><legend>Payment</legend><div class="row">
+        ${radio('pay', 'cash', true, 'Cash', 'Pay at the wash', '')}
+        ${online ? radio('pay', 'card', false, 'Card', 'Pay online now or later', '') : ''}</div>
+      </fieldset>
     </div>
     <aside class="slip"><div id="slip"></div>
       <p class="error" id="error" role="alert"></p>
       <button class="primary" id="submit">Book wash</button>
-      <small class="muted">Pay the washer when the job is done.</small>
     </aside>
   </form>`;
 
@@ -120,7 +124,7 @@ async function submit(e) {
   button.disabled = true;
   const f = new FormData(e.target);
   try {
-    const { token } = await api('bookings', { ...state, ...Object.fromEntries(['name', 'phone', 'vehicle', 'address', 'notes'].map((k) => [k, f.get(k)])) });
+    const { token } = await api('bookings', { ...state, ...Object.fromEntries(['name', 'phone', 'vehicle', 'address', 'notes', 'pay'].map((k) => [k, f.get(k)])) });
     location.hash = token;
   } catch (err) {
     error.textContent = err.message;
@@ -148,14 +152,22 @@ async function bookingStatus(token, quiet) {
         <div><dt>Wash</dt><dd>${esc([b.service, ...b.addons].join(', '))}</dd></div>
         <div><dt>Car</dt><dd>${esc(b.vehicle)} (${esc(b.size)})</dd></div>
         <div><dt>Where</dt><dd>${esc(b.place === 'mobile' ? b.address : shop.address || 'At our shop')}</dd></div>
-        <div class="sum"><dt>Total</dt><dd>${esc(money(b.total, b.currency))}</dd></div></dl></div>
+        <div class="sum"><dt>Total</dt><dd>${esc(money(b.total, b.currency))}</dd></div></dl>
+        ${b.paid ? '<p class="ok">Paid. Thank you.</p>' : closed ? ''
+          : b.method === 'card' && online ? `<button id="pay" class="primary">Pay ${esc(money(b.total, b.currency))} by card</button><p class="muted">Or pay in cash at the wash.</p>`
+          : `<p class="muted">Pay in cash at the wash.</p>${online ? '<button id="pay">Pay by card instead</button>' : ''}`}</div>
       ${closed ? '' : '<p class="muted">Save this page’s link to check on your wash.</p>'}
       <p class="error" id="error" role="alert"></p>
       <div class="actions"><button id="copy">Copy link</button>
-        ${b.status === 'booked' ? '<button id="cancel" class="quiet">Cancel booking</button>' : ''}
+        ${b.status === 'booked' && !b.paid ? '<button id="cancel" class="quiet">Cancel booking</button>' : ''}
         <a class="button" href="/">Book another wash</a></div></div>`;
   $('#copy').onclick = async (e) => {
     try { await navigator.clipboard.writeText(location.href); e.target.textContent = 'Link copied'; } catch { $('#error').textContent = 'Copy the link from your browser’s address bar.'; }
+  };
+  if ($('#pay')) $('#pay').onclick = async (e) => {
+    const button = e.currentTarget;
+    button.disabled = true;
+    try { location.assign((await api(`bookings/${token}/pay`, {})).url); } catch (err) { button.disabled = false; $('#error').textContent = err.message; }
   };
   if ($('#cancel')) $('#cancel').onclick = async () => {
     if (!confirm('Cancel this booking?')) return;
@@ -165,7 +177,7 @@ async function bookingStatus(token, quiet) {
 
 const route = () => { const t = location.hash.slice(1); scrollTo(0, 0); return t ? bookingStatus(t) : bookingPage(); };
 try {
-  ({ settings: shop, services } = await api('shop'));
+  ({ settings: shop, services, onlinePay: online } = await api('shop'));
   document.title = `${shop.name}: book a car wash`;
   $('#brand').textContent = shop.name;
   if (shop.phone) Object.assign($('#call'), { hidden: false, href: tel(shop.phone), textContent: `Call ${shop.phone}` });
