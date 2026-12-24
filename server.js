@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const SLOT_STEP = 30; // minutes between offered start times
 const STATUSES = ['booked', 'on_the_way', 'washing', 'done', 'cancelled', 'no_show'];
+const PAY_WINDOW = 31; // minutes to finish a card payment; Stripe's shortest is 30
 
 const DEFAULTS = {
   name: 'My Car Wash',
@@ -61,7 +62,8 @@ const int = (v, label, min, max) => {
   return v;
 };
 
-export function createApp({ dbFile, password, trustProxy = false, ipHeader = 'x-forwarded-for', now = () => new Date() }) {
+export function createApp({ dbFile, password, trustProxy = false, ipHeader = 'x-forwarded-for', now = () => new Date(),
+  stripeKey = '', stripeApi = 'https://api.stripe.com' }) {
   const db = new DatabaseSync(dbFile);
   db.exec(`
     PRAGMA journal_mode = WAL;
@@ -78,6 +80,12 @@ export function createApp({ dbFile, password, trustProxy = false, ipHeader = 'x-
     CREATE INDEX IF NOT EXISTS bookings_date ON bookings (date);
     CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, expires INTEGER NOT NULL);
   `);
+  // Added after the first release, so databases that already hold bookings get them here.
+  const columns = db.prepare('PRAGMA table_info(bookings)').all().map((c) => c.name);
+  for (const [name, type] of [['pay', "TEXT NOT NULL DEFAULT 'cash'"], ['paid', 'INTEGER NOT NULL DEFAULT 0'],
+    ['session', "TEXT NOT NULL DEFAULT ''"], ['pay_url', "TEXT NOT NULL DEFAULT ''"]]) {
+    if (!columns.includes(name)) db.exec(`ALTER TABLE bookings ADD COLUMN ${name} ${type}`);
+  }
   if (!db.prepare('SELECT 1 FROM settings').get()) {
     db.prepare('INSERT INTO settings VALUES (1, ?)').run(JSON.stringify(DEFAULTS));
     const add = db.prepare('INSERT INTO services (kind, name, detail, price, minutes) VALUES (?,?,?,?,?)');
@@ -130,7 +138,56 @@ export function createApp({ dbFile, password, trustProxy = false, ipHeader = 'x-
     return out;
   }
 
-  const shape = (b) => ({ ...b, start: toTime(b.start), end: toTime(b.start + b.minutes), addons: JSON.parse(b.addons) });
+  // Card payments go through Stripe's hosted checkout page; card details never reach this server.
+  async function stripe(path, form) {
+    const r = await fetch(`${stripeApi}/v1/checkout/sessions${path}`, {
+      method: form ? 'POST' : 'GET', signal: AbortSignal.timeout(10000),
+      headers: { Authorization: `Bearer ${stripeKey}` }, body: form && new URLSearchParams(form),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(`Stripe: ${data.error?.message || r.status}`);
+    return data;
+  }
+  // Stripe counts in the currency's own smallest unit; prices here are always hundredths.
+  const stripeAmount = (total, currency) =>
+    Math.round(total / 100 * 10 ** new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits);
+  const getBooking = (id) => db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
+
+  // Brings one unpaid card booking up to date with what Stripe knows.
+  function apply(b, session) {
+    if (session.payment_status === 'paid') {
+      db.prepare(`UPDATE bookings SET paid = 1, pay_url = '' WHERE id = ?`).run(b.id);
+    } else if (session.status === 'expired') {
+      // Never paid: give the time back. A job the washer already started is collected in cash instead.
+      db.prepare(`UPDATE bookings SET session = '', pay_url = '',
+        pay = CASE WHEN status IN ('on_the_way','washing','done') THEN 'cash' ELSE pay END,
+        status = CASE WHEN status = 'booked' THEN 'cancelled' ELSE status END WHERE id = ?`).run(b.id);
+    }
+  }
+  // Asking Stripe, rather than waiting for a webhook, means the secret key is the only setting needed.
+  const checked = new Map();
+  async function refresh(only) {
+    if (!stripeKey) return;
+    const open = db.prepare(`SELECT id, session FROM bookings WHERE pay = 'online' AND paid = 0 AND session != ''`).all()
+      .filter((b) => (only ? b.id === only : Date.now() - (checked.get(b.id) || 0) > 15000));
+    await Promise.all(open.map(async (b) => {
+      checked.set(b.id, Date.now());
+      try { apply(b, await stripe(`/${encodeURIComponent(b.session)}`)); } catch (e) { console.error(e.message); }
+    }));
+  }
+  // Closes the payment page, so nobody can pay for a booking that no longer wants a card payment.
+  async function closePayment(b) {
+    if (!stripeKey || b.pay !== 'online' || b.paid || !b.session) return;
+    try {
+      await stripe(`/${encodeURIComponent(b.session)}/expire`, {});
+      db.prepare(`UPDATE bookings SET session = '', pay_url = '' WHERE id = ?`).run(b.id);
+    } catch (e) {
+      console.error(e.message);
+      await refresh(b.id); // it may have just been paid
+    }
+  }
+
+  const shape = ({ session, ...b }) => ({ ...b, start: toTime(b.start), end: toTime(b.start + b.minutes), addons: JSON.parse(b.addons) });
   const forCustomer = ({ id, created, ...b }) => ({ ...b, ref: id });
 
   // Attempts per address inside a sliding window.
@@ -184,7 +241,7 @@ export function createApp({ dbFile, password, trustProxy = false, ipHeader = 'x-
 
   const publicSettings = (s) => {
     const { capacity, closedDates, ...rest } = s;
-    return { ...rest, today: localNow(s).date };
+    return { ...rest, online: !!stripeKey, today: localNow(s).date };
   };
 
   async function api(req, res, url) {
@@ -203,8 +260,9 @@ export function createApp({ dbFile, password, trustProxy = false, ipHeader = 'x-
     }
 
     if (key === 'GET /api/shop') { const s = settings(); return { settings: publicSettings(s), services: services() }; }
-    if (key === 'POST /api/slots') { const s = settings(); return { slots: slots(s, body.date, quote(s, body).minutes) }; }
+    if (key === 'POST /api/slots') { await refresh(); const s = settings(); return { slots: slots(s, body.date, quote(s, body).minutes) }; }
     if (key === 'POST /api/bookings') {
+      await refresh();
       const s = settings();
       const q = quote(s, body);
       const name = text(body.name, 'your name', 80);
@@ -213,24 +271,56 @@ export function createApp({ dbFile, password, trustProxy = false, ipHeader = 'x-
       const vehicle = text(body.vehicle, 'your car and plate', 80);
       const address = body.place === 'mobile' ? text(body.address, 'the address where the car is', 200) : '';
       const notes = text(body.notes, 'notes', 500, false);
+      const pay = body.pay ?? 'cash';
+      if (!['cash', 'online'].includes(pay) || (pay === 'online' && !(stripeKey && q.total > 0))) throw new Bad('Choose how to pay.');
       // No await between this check and the insert, so two people cannot take the same slot.
       if (!slots(s, body.date, q.minutes).includes(body.time)) throw new Bad('That time has just been taken. Choose another one.', 409);
       limit(`book:${ip}`, 10, 36e5);
       const token = crypto.randomBytes(16).toString('base64url');
-      db.prepare(`INSERT INTO bookings (token, date, start, minutes, service, addons, size, place, address, name, phone, vehicle, notes, total, currency, created)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(token, body.date, toMin(body.time), q.minutes, q.service.name,
-        JSON.stringify(q.addons.map((a) => a.name)), q.size.name, body.place, address, name, phone, vehicle, notes, q.total, s.currency, now().toISOString());
-      return { token };
+      const { lastInsertRowid: id } = db.prepare(`INSERT INTO bookings (token, date, start, minutes, service, addons, size, place, address, name, phone, vehicle, notes, total, currency, created, pay)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(token, body.date, toMin(body.time), q.minutes, q.service.name,
+        JSON.stringify(q.addons.map((a) => a.name)), q.size.name, body.place, address, name, phone, vehicle, notes, q.total, s.currency, now().toISOString(), pay);
+      if (pay === 'cash') return { token };
+      const back = `${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host}/#${token}`;
+      try {
+        const session = await stripe('', {
+          mode: 'payment', 'payment_method_types[0]': 'card', success_url: back, cancel_url: back,
+          expires_at: Math.floor(Date.now() / 1000) + PAY_WINDOW * 60, client_reference_id: String(id),
+          'line_items[0][quantity]': 1,
+          'line_items[0][price_data][currency]': s.currency.toLowerCase(),
+          'line_items[0][price_data][unit_amount]': stripeAmount(q.total, s.currency),
+          'line_items[0][price_data][product_data][name]': `${s.name}: ${[q.service.name, ...q.addons.map((a) => a.name)].join(', ')}`,
+        });
+        db.prepare('UPDATE bookings SET session = ?, pay_url = ? WHERE id = ?').run(session.id, session.url, id);
+        return { token, payUrl: session.url };
+      } catch (e) {
+        console.error(e.message);
+        db.prepare('DELETE FROM bookings WHERE id = ?').run(id);
+        throw new Bad('Card payment is not working right now. Choose cash, or try again in a moment.', 502);
+      }
     }
-    let m = /^\/api\/bookings\/([\w-]{22})(\/cancel)?$/.exec(p);
+    let m = /^\/api\/bookings\/([\w-]{22})(\/cancel|\/cash)?$/.exec(p);
     if (m) {
-      const b = db.prepare('SELECT * FROM bookings WHERE token = ?').get(m[1]);
+      let b = db.prepare('SELECT * FROM bookings WHERE token = ?').get(m[1]);
       if (!b) throw new Bad('We can’t find that booking.', 404);
+      await refresh(b.id);
+      b = getBooking(b.id);
       if (req.method === 'GET' && !m[2]) return forCustomer(shape(b));
-      if (req.method === 'POST' && m[2]) {
+      if (req.method === 'POST' && m[2] === '/cancel') {
         if (b.status !== 'booked') throw new Bad('This booking can’t be cancelled online any more. Call us instead.', 409);
         db.prepare(`UPDATE bookings SET status = 'cancelled' WHERE id = ?`).run(b.id);
-        return forCustomer(shape({ ...b, status: 'cancelled' }));
+        await closePayment({ ...b, status: 'cancelled' });
+        return forCustomer(shape(getBooking(b.id)));
+      }
+      if (req.method === 'POST' && m[2] === '/cash') {
+        if (b.status === 'cancelled' || b.pay !== 'online' || b.paid) throw new Bad('This booking can’t be changed to cash.', 409);
+        await closePayment(b);
+        b = getBooking(b.id);
+        if (!b.paid) {
+          if (b.session) throw new Bad('We couldn’t reach the payment company. Try again in a moment.', 502);
+          db.prepare(`UPDATE bookings SET pay = 'cash' WHERE id = ?`).run(b.id);
+        }
+        return forCustomer(shape(getBooking(b.id)));
       }
     }
 
@@ -256,6 +346,7 @@ export function createApp({ dbFile, password, trustProxy = false, ipHeader = 'x-
         const today = localNow(settings()).date;
         const date = url.searchParams.get('date') || today;
         if (!validDate(date)) throw new Bad('Choose a date.');
+        await refresh();
         return {
           date, today,
           jobs: db.prepare('SELECT * FROM bookings WHERE date = ? ORDER BY start, id').all(date).map(shape),
@@ -269,9 +360,10 @@ export function createApp({ dbFile, password, trustProxy = false, ipHeader = 'x-
         // The slot may already belong to someone else.
         if (['cancelled', 'no_show'].includes(b.status)) throw new Bad('This job is closed. Make a new booking instead.', 409);
         db.prepare('UPDATE bookings SET status = ? WHERE id = ?').run(body.status, b.id);
-        return shape({ ...b, status: body.status });
+        if (['cancelled', 'no_show'].includes(body.status)) await closePayment(b);
+        return shape(getBooking(b.id));
       }
-      if (key === 'GET /api/admin/settings') return { settings: settings(), services: services() };
+      if (key === 'GET /api/admin/settings') return { settings: settings(), services: services(), online: !!stripeKey };
       if (key === 'POST /api/admin/settings') {
         const s = cleanSettings(body);
         db.prepare('UPDATE settings SET json = ? WHERE id = 1').run(JSON.stringify(s));
@@ -316,7 +408,7 @@ export function createApp({ dbFile, password, trustProxy = false, ipHeader = 'x-
 <h2>What we collect</h2><p>When you book, we collect your name, phone number, car and plate, any notes you write and, if we come to you, the address where the car is.</p>
 <h2>Why</h2><p>To carry out your booking and to contact you about it. We do not sell your details or use them for advertising.</p>
 <h2>Who can see it</h2><p>${h(s.name)}, and the company that hosts this app for us. Anyone you give your booking link to can see that booking.</p>
-<h2>Cookies</h2><p>Customers get no cookies. A sign-in cookie is used only on the staff page.</p>
+${stripeKey ? '<h2>Card payments</h2><p>If you pay online, you enter your card on a page run by Stripe, which processes the payment. We never see or keep your card number.</p>\n' : ''}<h2>Cookies</h2><p>Customers get no cookies. A sign-in cookie is used only on the staff page.</p>
 <h2>How long we keep it</h2><p>Bookings are kept until we delete them.</p>
 <h2>Your choices</h2><p>To see, correct or delete your details, ${contact}.</p></main></body></html>`;
   };
@@ -351,7 +443,10 @@ export function createApp({ dbFile, password, trustProxy = false, ipHeader = 'x-
       res.end(JSON.stringify({ error: e instanceof Bad ? e.message : 'Something went wrong on our side. Try again.' }));
     }
   });
-  server.on('close', () => db.close());
+  // Releases unpaid times even while nobody has the app open.
+  const timer = setInterval(refresh, 60000);
+  timer.unref();
+  server.on('close', () => { clearInterval(timer); db.close(); });
   return server;
 }
 
@@ -366,6 +461,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT) || 3000;
   // Railway documents X-Real-IP as the visitor's address; it does not document X-Forwarded-For.
   const ipHeader = process.env.RAILWAY_ENVIRONMENT_NAME ? 'x-real-ip' : 'x-forwarded-for';
-  createApp({ dbFile: path.join(dir, 'carwash.db'), password, trustProxy: process.env.TRUST_PROXY === '1', ipHeader })
+  const stripeKey = process.env.STRIPE_SECRET_KEY || '';
+  if (!stripeKey) console.log('STRIPE_SECRET_KEY is not set. Card payment is off; customers can only choose cash.');
+  createApp({ dbFile: path.join(dir, 'carwash.db'), password, stripeKey, trustProxy: process.env.TRUST_PROXY === '1', ipHeader })
     .listen(port, () => console.log(`Booking page: http://localhost:${port}   Washer page: http://localhost:${port}/admin`));
 }

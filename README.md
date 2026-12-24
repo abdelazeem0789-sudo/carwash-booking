@@ -32,9 +32,14 @@ Use any host that runs a Dockerfile and gives you a **persistent disk or volume*
 | Variable | Meaning | Default |
 | --- | --- | --- |
 | `ADMIN_PASSWORD` | Washer page password | Random, printed at each start |
+| `STRIPE_SECRET_KEY` | Turns on online card payment | off, cash only |
 | `PORT` | Port to listen on | 3000 (8080 in Docker) |
 | `DATA_DIR` | Folder for the database | `./data` (`/data` in Docker) |
 | `TRUST_PROXY` | `1` when behind an HTTPS proxy | off |
+
+## Payment
+
+Customers choose cash or, when `STRIPE_SECRET_KEY` is set, online card payment on Stripe's checkout page. An unpaid card booking is released after about 30 minutes. Refund cancelled jobs from your Stripe dashboard. No webhook is needed.
 
 ## Install it on a phone
 
@@ -47,7 +52,7 @@ Install from `/` for the customer app and from `/admin` for the washer app.
 
 ## Not included
 
-Online card payment, and text or email alerts. The washer page checks for new jobs every 15 seconds while it is open.
+Text or email alerts, and automatic refunds. The washer page checks for new jobs every 15 seconds while it is open.
 
 ## Test
 
