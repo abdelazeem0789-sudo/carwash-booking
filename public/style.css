@@ -47,6 +47,7 @@ dl div { display:flex; justify-content:space-between; gap:20px; padding:4px 0; }
 .dayhead { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:12px; } .dayhead h1 { margin:0; font-size:26px; } #pick { width:auto; margin:0 0 0 auto; }
 .job { display:grid; grid-template-columns:76px minmax(0,1fr) auto; gap:16px; background:var(--card); border-radius:10px; padding:16px; margin-bottom:10px; } .job h2 { margin:2px 0 4px; } .job p { margin:0 0 2px; overflow-wrap:anywhere; }
 .time b { display:block; font-size:22px; line-height:1.2; font-variant-numeric:tabular-nums; } .time small { color:var(--soft); }
+.share { background:var(--card); border-radius:10px; padding:14px 16px; margin-bottom:16px; } .share h2 { margin:0 0 4px; } .share p { overflow-wrap:anywhere; } .share .row { align-items:center; }
 .act { display:flex; flex-direction:column; align-items:flex-end; gap:4px; } .note { background:#fff6d6; padding:6px 10px; border-radius:6px; }
 .tag { font-size:13px; font-weight:700; padding:2px 8px; border-radius:5px; background:#dfe9e7; } .washing .tag,.on_the_way .tag { background:var(--sponge); } .done .tag { background:#cdebdc; }
 .job.cancelled,.job.no_show { background:none; border:1px dashed var(--line); } .empty { padding:40px 0; color:var(--soft); }
