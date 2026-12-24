@@ -71,16 +71,17 @@ async function jobs() {
       return `<article class="job ${j.status}"><div class="time"><b>${j.start}</b><small>to ${j.end}</small></div>
         <div class="what"><p><span class="tag">${LABEL[j.status]}</span> #${j.id}</p>
           <h2>${esc([j.service, ...j.addons].join(' + '))}</h2>
-          <p>${esc(j.vehicle)} (${esc(j.size)})</p>
-          <p>${esc(j.name)} · <a href="${esc(tel(j.phone))}">${esc(j.phone)}</a></p>
-          ${j.place === 'mobile' ? `<p><a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(j.address)}">${esc(j.address)}</a></p>` : '<p>At the shop</p>'}
+          ${j.name ? `<p>${esc(j.vehicle)} (${esc(j.size)})</p>
+          <p>${esc(j.name)} · <a href="${esc(tel(j.phone))}">${esc(j.phone)}</a></p>` : '<p class="muted">Customer details deleted</p>'}
+          ${j.place !== 'mobile' ? '<p>At the shop</p>' : j.address ? `<p><a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(j.address)}">${esc(j.address)}</a></p>` : ''}
           ${j.notes ? `<p class="note">${esc(j.notes)}</p>` : ''}</div>
         <div class="act"><b class="price">${esc(money(j.total, j.currency))}</b>
           ${payment(j) ? `<span class="tag">${payment(j)}</span>` : ''}
           ${n ? `<button class="primary" data-id="${j.id}" data-to="${n[0]}">${n[1]}</button>` : ''}
           ${j.pay === 'bank' && (j.paid || !['cancelled', 'no_show'].includes(j.status)) ? `<button class="${j.paid ? 'quiet' : ''}" data-paid="${j.id}" data-value="${j.paid ? '' : '1'}">${j.paid ? 'Not paid after all' : 'Mark as paid'}</button>` : ''}
           ${b ? `<button class="quiet" data-id="${j.id}" data-to="${b}">Undo</button>` : ''}
-          ${j.status === 'booked' ? `<button class="quiet" data-id="${j.id}" data-to="no_show" data-ask="Mark this customer as a no-show?">No-show</button><button class="quiet" data-id="${j.id}" data-to="cancelled" data-ask="Cancel this job? Call the customer to tell them.">Cancel</button>` : ''}</div></article>`;
+          ${j.status === 'booked' ? `<button class="quiet" data-id="${j.id}" data-to="no_show" data-ask="Mark this customer as a no-show?">No-show</button><button class="quiet" data-id="${j.id}" data-to="cancelled" data-ask="Cancel this job? Call the customer to tell them.">Cancel</button>` : ''}
+          ${j.name && ['done', 'cancelled', 'no_show'].includes(j.status) ? `<button class="quiet" data-forget="${j.id}">Delete customer details</button>` : ''}</div></article>`;
     }).join('') : '<p class="empty">No jobs on this day. Share your booking page to get some.</p>'}
     ${later.length ? `<h2>Coming up</h2><div class="row">${later.map((u) => `<button data-go="${u.date}">${esc(day(u.date, { weekday: 'short', day: 'numeric', month: 'short' }))}: ${u.count}</button>`).join('')}</div>` : ''}`;
   const go = (x) => { if (x) { date = x; jobs().catch(fail); } };
@@ -93,6 +94,13 @@ async function jobs() {
   $('#next').onclick = () => go(addDays(d.date, 1));
   $('#pick').onchange = (e) => go(e.target.value);
   main.querySelectorAll('[data-go]').forEach((b) => { b.onclick = () => go(b.dataset.go); });
+  main.querySelectorAll('[data-forget]').forEach((b) => {
+    b.onclick = async () => {
+      if (!confirm('Delete this customer’s name, phone, car, address and notes? This can’t be undone.')) return;
+      b.disabled = true;
+      try { await api(`admin/jobs/${b.dataset.forget}/details`, {}, 'DELETE'); await jobs(); } catch (e) { b.disabled = false; fail(e); }
+    };
+  });
   main.querySelectorAll('[data-paid]').forEach((b) => {
     b.onclick = async () => {
       b.disabled = true;
