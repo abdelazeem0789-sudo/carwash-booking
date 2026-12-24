@@ -54,6 +54,8 @@ async function jobs() {
       <h1>${d.date === d.today ? 'Today, ' : ''}${esc(day(d.date, { weekday: 'short', day: 'numeric', month: 'short' }))}</h1>
       <button id="next" aria-label="Next day">›</button>
       <input type="date" id="pick" value="${d.date}" aria-label="Go to date"></div>
+    <section class="share"><h2>Customer app</h2><p><a href="/" target="_blank" rel="noopener">${esc(location.origin)}</a></p>
+      <div class="row">${navigator.share ? '<button class="primary" id="share">Share link</button>' : ''}<button id="copy">Copy link</button><span id="copied" class="ok" role="status"></span></div></section>
     <p class="muted">${live.length} ${live.length === 1 ? 'job' : 'jobs'}, ${esc(sums(live))} booked, ${esc(sums(live.filter((j) => j.status === 'done')))} finished</p>
     <p class="error" id="error" role="alert"></p>
     ${d.jobs.length ? d.jobs.map((j) => {
@@ -72,6 +74,11 @@ async function jobs() {
     }).join('') : '<p class="empty">No jobs on this day. Share your booking page to get some.</p>'}
     ${later.length ? `<h2>Coming up</h2><div class="row">${later.map((u) => `<button data-go="${u.date}">${esc(day(u.date, { weekday: 'short', day: 'numeric', month: 'short' }))}: ${u.count}</button>`).join('')}</div>` : ''}`;
   const go = (x) => { if (x) { date = x; jobs().catch(fail); } };
+  // Closing the share sheet rejects too, so there is nothing to report.
+  if ($('#share')) $('#share').onclick = () => navigator.share({ title: 'Book a car wash', url: location.origin }).catch(() => {});
+  $('#copy').onclick = async () => {
+    try { await navigator.clipboard.writeText(location.origin); $('#copied').textContent = 'Copied'; } catch { $('#copied').textContent = 'Press and hold the link to copy it.'; }
+  };
   $('#prev').onclick = () => go(addDays(d.date, -1));
   $('#next').onclick = () => go(addDays(d.date, 1));
   $('#pick').onchange = (e) => go(e.target.value);
