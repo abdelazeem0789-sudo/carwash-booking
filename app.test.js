@@ -135,3 +135,21 @@ test('card payment: paid, abandoned and switched to cash', async (t) => {
   assert.equal((await call(`bookings/${switched.token}/cash`, {})).pay, 'cash');
   assert.equal(sessions.get('cs_2').status, 'expired');
 });
+
+test('bank details are set by the owner and shown only to a customer paying by transfer', async (t) => {
+  const { call, settings } = await start(t);
+  assert.equal((await call('bookings', { ...job, pay: 'bank' })).status, 400);
+  await call('admin/settings', { ...settings, bankHolder: 'Sam', bankSort: '00-00-00', bankAccount: '12345678' });
+  const shop = await call('shop');
+  assert.equal(shop.settings.bank, true);
+  assert.ok(!JSON.stringify(shop).includes('12345678'));
+  const { token } = await call('bookings', { ...job, pay: 'bank' });
+  const b = await call(`bookings/${token}`);
+  assert.equal(b.bankDetails.account, '12345678');
+  await call(`admin/jobs/${b.ref}/paid`, { paid: true });
+  const after = await call(`bookings/${token}`);
+  assert.equal(after.paid, 1);
+  assert.equal(after.bankDetails, undefined);
+  await call('admin/logout', {});
+  assert.equal((await call('admin/settings', { ...settings, bankAccount: '999' })).status, 401);
+});

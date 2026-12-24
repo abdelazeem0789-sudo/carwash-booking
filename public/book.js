@@ -41,9 +41,10 @@ function bookingPage() {
         <div class="dates" id="dates"></div>
         <div id="slots" class="slots" aria-live="polite"></div>
       </fieldset>
-      ${shop.online ? `<fieldset><legend>Payment</legend><div class="row">
-        ${radio('pay', 'online', true, 'Pay online', 'Apple Pay, Google Pay or card', '')}
-        ${radio('pay', 'cash', false, 'Cash', 'When the job is done', '')}</div>
+      ${shop.online || shop.bank ? `<fieldset><legend>Payment</legend><div class="row">
+        ${shop.online ? radio('pay', 'online', true, 'Pay online', 'Apple Pay, Google Pay or card', '') : ''}
+        ${shop.bank ? radio('pay', 'bank', false, 'Bank transfer', 'Details shown after booking', '') : ''}
+        ${radio('pay', 'cash', !shop.online, 'Cash', 'When the job is done', '')}</div>
       </fieldset>` : ''}
       <fieldset><legend>Your details</legend>
         <div class="two">
@@ -100,7 +101,8 @@ function refresh() {
     <p class="muted">Takes about ${length(items.reduce((n, x) => n + x.minutes, 0))}</p>`;
   const online = state.pay === 'online';
   $('#submit').textContent = online ? 'Book and pay' : 'Book wash';
-  $('#payNote').textContent = online ? 'Next you’ll pay on Stripe’s secure page.' : 'Pay the washer in cash when the job is done.';
+  $('#payNote').textContent = online ? 'Next you’ll pay on Stripe’s secure page.'
+    : state.pay === 'bank' ? 'You’ll get our bank details after booking.' : 'Pay the washer in cash when the job is done.';
 }
 
 async function loadSlots() {
@@ -150,8 +152,10 @@ async function bookingStatus(token, quiet) {
   const title = closed || { booked: 'You’re booked', on_the_way: 'Your washer is on the way', washing: 'Your car is being washed', done: 'Your car is ready' }[b.status];
   const unpaid = b.pay === 'online' && !b.paid;
   const due = unpaid && !closed;
-  const payment = b.paid ? (closed ? 'Paid online. Call us about a refund.' : 'Paid online')
-    : unpaid ? (closed ? 'Nothing was taken' : 'Card payment not finished') : closed ? '' : 'Cash when the job is done';
+  const paidBy = b.pay === 'bank' ? 'Paid by bank transfer' : 'Paid online';
+  const payment = b.paid ? (closed ? `${paidBy}. Call us about a refund.` : paidBy)
+    : unpaid ? (closed ? 'Nothing was taken' : 'Card payment not finished') : closed ? '' : b.pay === 'bank' ? 'Bank transfer' : 'Cash when the job is done';
+  const bank = b.bankDetails;
   main.innerHTML = `
     <div class="ticket"><h1>${title}</h1>
       ${closed ? '' : `<ol class="track">${steps.map((s, i) => `<li class="${i <= at ? 'on' : ''}" ${i === at ? 'aria-current="step"' : ''}>${STEPS[s]}</li>`).join('')}</ol>`}
@@ -162,6 +166,12 @@ async function bookingStatus(token, quiet) {
         <div><dt>Where</dt><dd>${esc(b.place === 'mobile' ? b.address : shop.address || 'At our shop')}</dd></div>
         ${payment ? `<div><dt>Payment</dt><dd>${payment}</dd></div>` : ''}
         <div class="sum"><dt>Total</dt><dd>${esc(money(b.total, b.currency))}</dd></div></dl></div>
+      ${bank ? `<div class="slip"><h2>Send your payment to</h2><dl>
+        <div><dt>Account name</dt><dd>${esc(bank.holder)}</dd></div>
+        ${bank.sort ? `<div><dt>Sort code</dt><dd>${esc(bank.sort)}</dd></div>` : ''}
+        <div><dt>Account number</dt><dd>${esc(bank.account)}</dd></div>
+        <div><dt>Reference</dt><dd>Wash ${b.ref}</dd></div>
+        <div><dt>Amount</dt><dd>${esc(money(b.total, b.currency))}</dd></div></dl></div>` : ''}
       ${due ? `<p>Pay within 30 minutes of booking to keep this time.</p>
         <div class="actions">${b.pay_url ? `<a class="button primary" href="${esc(b.pay_url)}">Pay now</a>` : ''}<button id="cash">Pay cash instead</button></div>` : ''}
       ${closed ? '' : '<p class="muted">Save this page’s link to check on your wash.</p>'}
