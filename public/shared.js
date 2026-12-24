@@ -19,10 +19,33 @@ export async function api(path, body, method = body ? 'POST' : 'GET') {
   return data;
 }
 
-// Browsers that support installing fire this event; iPhones use Share, Add to Home Screen instead.
+// One "Install app" button on every phone. Where the browser can install by itself it does,
+// otherwise the button shows the steps.
+const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+const button = $('#install');
+let prompt;
+function steps() {
+  const box = document.createElement('dialog');
+  box.innerHTML = `<h2>Put this app on your phone</h2><ol>${ios
+    ? '<li>Tap the <b>Share</b> button in your browser.</li><li>Choose <b>Add to Home Screen</b>.</li><li>Tap <b>Add</b>.</li>'
+    : '<li>Tap the <b>⋮</b> menu in your browser.</li><li>Choose <b>Install app</b> or <b>Add to Home screen</b>.</li>'}</ol>
+    <p class="muted">Don’t see it? Open this link in ${ios ? 'Safari' : 'Chrome'}.</p><form method="dialog"><button class="primary">OK</button></form>`;
+  box.onclose = () => box.remove();
+  document.body.append(box);
+  box.showModal();
+}
+if (!installed && (ios || /Android/.test(navigator.userAgent))) button.hidden = false;
+button.onclick = async () => {
+  if (!prompt) return steps();
+  const p = prompt;
+  prompt = null; // a browser prompt can only be used once
+  await p.prompt();
+  if ((await p.userChoice).outcome === 'accepted') button.hidden = true;
+};
 addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
-  const b = $('#install');
-  b.hidden = false;
-  b.onclick = async () => { b.hidden = true; await e.prompt(); };
+  prompt = e;
+  button.hidden = false;
 });
+addEventListener('appinstalled', () => { button.hidden = true; });
