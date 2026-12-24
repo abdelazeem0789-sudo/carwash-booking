@@ -305,6 +305,22 @@ export function createApp({ dbFile, password, trustProxy = false, ipHeader = 'x-
     };
   };
 
+  // Both app stores ask for a public privacy policy. It takes the business details from Settings.
+  const privacy = () => {
+    const s = settings();
+    const h = (v) => String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+    const contact = [s.phone && `phone ${h(s.phone)}`, s.address && `write to ${h(s.address)}`].filter(Boolean).join(' or ') || 'contact us';
+    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy policy</title><link rel="stylesheet" href="/style.css"></head><body>
+<header class="bar"><a class="brand" href="/">${h(s.name)}</a></header><main class="narrow"><h1>Privacy policy</h1>
+<h2>What we collect</h2><p>When you book, we collect your name, phone number, car and plate, any notes you write and, if we come to you, the address where the car is.</p>
+<h2>Why</h2><p>To carry out your booking and to contact you about it. We do not sell your details or use them for advertising.</p>
+<h2>Who can see it</h2><p>${h(s.name)}, and the company that hosts this app for us. Anyone you give your booking link to can see that booking.</p>
+<h2>Cookies</h2><p>Customers get no cookies. A sign-in cookie is used only on the staff page.</p>
+<h2>How long we keep it</h2><p>Bookings are kept until we delete them.</p>
+<h2>Your choices</h2><p>To see, correct or delete your details, ${contact}.</p></main></body></html>`;
+  };
+
   const server = http.createServer(async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -319,6 +335,10 @@ export function createApp({ dbFile, password, trustProxy = false, ipHeader = 'x-
       if (['/app.webmanifest', '/washer.webmanifest'].includes(url.pathname)) {
         res.writeHead(200, { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'no-cache' });
         return res.end(JSON.stringify(manifest(url.pathname === '/washer.webmanifest')));
+      }
+      if (url.pathname === '/privacy') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+        return res.end(privacy());
       }
       const file = Object.hasOwn(PAGES, url.pathname) && PAGES[url.pathname];
       if (!file) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Page not found'); }
