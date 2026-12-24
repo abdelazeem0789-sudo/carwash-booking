@@ -29,6 +29,12 @@ function show(name) {
   return { jobs, prices, settings }[name]().then(() => { $('#nav').hidden = false; }).catch(fail);
 }
 
+const payment = (j) => {
+  const closed = ['cancelled', 'no_show'].includes(j.status);
+  if (j.paid) return j.status === 'cancelled' ? 'Paid online, refund in Stripe' : 'Paid online';
+  if (closed) return '';
+  return j.pay === 'online' ? 'Card payment not finished' : 'Cash';
+};
 const next = (j) => ({
   booked: j.place === 'mobile' ? ['on_the_way', 'Set off'] : ['washing', 'Start wash'],
   on_the_way: ['washing', 'Start wash'], washing: ['done', 'Mark done'],
@@ -68,6 +74,7 @@ async function jobs() {
           ${j.place === 'mobile' ? `<p><a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(j.address)}">${esc(j.address)}</a></p>` : '<p>At the shop</p>'}
           ${j.notes ? `<p class="note">${esc(j.notes)}</p>` : ''}</div>
         <div class="act"><b class="price">${esc(money(j.total, j.currency))}</b>
+          ${payment(j) ? `<span class="tag">${payment(j)}</span>` : ''}
           ${n ? `<button class="primary" data-id="${j.id}" data-to="${n[0]}">${n[1]}</button>` : ''}
           ${b ? `<button class="quiet" data-id="${j.id}" data-to="${b}">Undo</button>` : ''}
           ${j.status === 'booked' ? `<button class="quiet" data-id="${j.id}" data-to="no_show" data-ask="Mark this customer as a no-show?">No-show</button><button class="quiet" data-id="${j.id}" data-to="cancelled" data-ask="Cancel this job? Call the customer to tell them.">Cancel</button>` : ''}</div></article>`;
@@ -125,7 +132,7 @@ async function prices() {
 }
 
 async function settings() {
-  const { settings: s } = await api('admin/settings');
+  const { settings: s, online } = await api('admin/settings');
   const field = (label, name, value, attrs = '') => `<label class="field">${label}<input name="${name}" value="${esc(value)}" ${attrs}></label>`;
   const check = (label, name, on) => `<label class="check"><input type="checkbox" name="${name}" ${on ? 'checked' : ''}> ${label}</label>`;
   main.innerHTML = `<form id="set" class="narrow"><h1>Settings</h1>
@@ -133,6 +140,8 @@ async function settings() {
       <div class="two">${field('Phone', 'phone', s.phone, 'type="tel" maxlength="40"')}${field('Currency code', 'currency', s.currency, 'required maxlength="3"')}</div>
       ${field('Shop address', 'address', s.address, 'maxlength="200"')}
       ${field('Time zone', 'timezone', s.timezone, 'required list="zones"')}<datalist id="zones">${Intl.supportedValuesOf('timeZone').map((z) => `<option value="${z}">`).join('')}</datalist></fieldset>
+    <fieldset><legend>Payment</legend><p>${online ? 'Customers can pay online (card, Apple Pay or Google Pay) or in cash. Online payments and refunds are in your Stripe dashboard.'
+      : 'Customers can only pay cash. To take cards, add the variable STRIPE_SECRET_KEY to the app and redeploy.'}</p></fieldset>
     <fieldset><legend>Where you wash</legend>${check('Customers bring the car to the shop', 'shop', s.shop)}${check('I go to the customer', 'mobile', s.mobile)}
       ${field('Travel fee', 'mobileFee', s.mobileFee / 100, 'type="number" min="0" step="0.01" required')}</fieldset>
     <fieldset><legend>Extra charge by vehicle size</legend><div class="two">${s.sizes.map((z) => field(esc(z.name), `size_${z.id}`, z.extra / 100, 'type="number" min="0" step="0.01" required')).join('')}</div></fieldset>

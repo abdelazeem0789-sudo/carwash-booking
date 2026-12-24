@@ -15,7 +15,7 @@ function bookingPage() {
   const washes = services.filter((s) => s.kind === 'wash');
   const addons = services.filter((s) => s.kind === 'addon');
   if (!washes.length) { main.innerHTML = '<h1>Online booking is closed</h1><p>Please check back later.</p>'; return; }
-  state = { serviceId: washes[0].id, size: shop.sizes[0].id, addonIds: [], place: shop.shop ? 'shop' : 'mobile', date: shop.today, time: '' };
+  state = { pay: shop.online ? 'online' : 'cash', serviceId: washes[0].id, size: shop.sizes[0].id, addonIds: [], place: shop.shop ? 'shop' : 'mobile', date: shop.today, time: '' };
   const both = shop.shop && shop.mobile;
   main.innerHTML = `
   <h1>Book a car wash</h1>
@@ -41,6 +41,10 @@ function bookingPage() {
         <div class="dates" id="dates"></div>
         <div id="slots" class="slots" aria-live="polite"></div>
       </fieldset>
+      ${shop.online ? `<fieldset><legend>Payment</legend><div class="row">
+        ${radio('pay', 'online', true, 'Pay online', 'Apple Pay, Google Pay or card', '')}
+        ${radio('pay', 'cash', false, 'Cash', 'When the job is done', '')}</div>
+      </fieldset>` : ''}
       <fieldset><legend>Your details</legend>
         <div class="two">
           <label class="field">Name<input name="name" required maxlength="80" autocomplete="name"></label>
@@ -53,7 +57,7 @@ function bookingPage() {
     <aside class="slip"><div id="slip"></div>
       <p class="error" id="error" role="alert"></p>
       <button class="primary" id="submit">Book wash</button>
-      <small class="muted">Pay the washer when the job is done.</small>
+      <small class="muted" id="payNote"></small>
     </aside>
   </form>`;
 
@@ -68,7 +72,7 @@ function bookingPage() {
     const { name, value } = e.target;
     if (name === 'addonIds') state.addonIds = [...form.querySelectorAll('[name=addonIds]:checked')].map((x) => Number(x.value));
     else if (name === 'serviceId') state.serviceId = Number(value);
-    else if (['size', 'place', 'date', 'time'].includes(name)) state[name] = value;
+    else if (['size', 'place', 'date', 'time', 'pay'].includes(name)) state[name] = value;
     else return;
     if (['serviceId', 'addonIds', 'date'].includes(name)) loadSlots();
     refresh();
@@ -94,6 +98,9 @@ function refresh() {
     <dl>${lines.map(([n, p]) => `<div><dt>${esc(n)}</dt><dd>${esc(cash(p))}</dd></div>`).join('')}
       <div class="sum"><dt>Total</dt><dd>${esc(cash(lines.reduce((n, l) => n + l[1], 0)))}</dd></div></dl>
     <p class="muted">Takes about ${length(items.reduce((n, x) => n + x.minutes, 0))}</p>`;
+  const online = state.pay === 'online';
+  $('#submit').textContent = online ? 'Book and pay' : 'Book wash';
+  $('#payNote').textContent = online ? 'Next you’ll pay on Stripe’s secure page.' : 'Pay the washer in cash when the job is done.';
 }
 
 async function loadSlots() {
@@ -120,8 +127,9 @@ async function submit(e) {
   button.disabled = true;
   const f = new FormData(e.target);
   try {
-    const { token } = await api('bookings', { ...state, ...Object.fromEntries(['name', 'phone', 'vehicle', 'address', 'notes'].map((k) => [k, f.get(k)])) });
+    const { token, payUrl } = await api('bookings', { ...state, ...Object.fromEntries(['name', 'phone', 'vehicle', 'address', 'notes'].map((k) => [k, f.get(k)])) });
     location.hash = token;
+    if (payUrl) location.assign(payUrl);
   } catch (err) {
     error.textContent = err.message;
     if (err.status === 409) loadSlots();
@@ -140,6 +148,10 @@ async function bookingStatus(token, quiet) {
   const at = steps.indexOf(b.status);
   const closed = { cancelled: 'Booking cancelled', no_show: 'Marked as missed' }[b.status];
   const title = closed || { booked: 'You’re booked', on_the_way: 'Your washer is on the way', washing: 'Your car is being washed', done: 'Your car is ready' }[b.status];
+  const unpaid = b.pay === 'online' && !b.paid;
+  const due = unpaid && !closed;
+  const payment = b.paid ? (closed ? 'Paid online. Call us about a refund.' : 'Paid online')
+    : unpaid ? (closed ? 'Nothing was taken' : 'Card payment not finished') : closed ? '' : 'Cash when the job is done';
   main.innerHTML = `
     <div class="ticket"><h1>${title}</h1>
       ${closed ? '' : `<ol class="track">${steps.map((s, i) => `<li class="${i <= at ? 'on' : ''}" ${i === at ? 'aria-current="step"' : ''}>${STEPS[s]}</li>`).join('')}</ol>`}
@@ -148,7 +160,10 @@ async function bookingStatus(token, quiet) {
         <div><dt>Wash</dt><dd>${esc([b.service, ...b.addons].join(', '))}</dd></div>
         <div><dt>Car</dt><dd>${esc(b.vehicle)} (${esc(b.size)})</dd></div>
         <div><dt>Where</dt><dd>${esc(b.place === 'mobile' ? b.address : shop.address || 'At our shop')}</dd></div>
+        ${payment ? `<div><dt>Payment</dt><dd>${payment}</dd></div>` : ''}
         <div class="sum"><dt>Total</dt><dd>${esc(money(b.total, b.currency))}</dd></div></dl></div>
+      ${due ? `<p>Pay within 30 minutes of booking to keep this time.</p>
+        <div class="actions">${b.pay_url ? `<a class="button primary" href="${esc(b.pay_url)}">Pay now</a>` : ''}<button id="cash">Pay cash instead</button></div>` : ''}
       ${closed ? '' : '<p class="muted">Save this page’s link to check on your wash.</p>'}
       <p class="error" id="error" role="alert"></p>
       <div class="actions"><button id="copy">Copy link</button>
@@ -156,6 +171,9 @@ async function bookingStatus(token, quiet) {
         <a class="button" href="/">Book another wash</a></div></div>`;
   $('#copy').onclick = async (e) => {
     try { await navigator.clipboard.writeText(location.href); e.target.textContent = 'Link copied'; } catch { $('#error').textContent = 'Copy the link from your browser’s address bar.'; }
+  };
+  if ($('#cash')) $('#cash').onclick = async () => {
+    try { await api(`bookings/${token}/cash`, {}); bookingStatus(token); } catch (e) { $('#error').textContent = e.message; }
   };
   if ($('#cancel')) $('#cancel').onclick = async () => {
     if (!confirm('Cancel this booking?')) return;

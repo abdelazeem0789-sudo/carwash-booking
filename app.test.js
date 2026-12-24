@@ -1,4 +1,5 @@
 import test from 'node:test';
+import http from 'node:http';
 import assert from 'node:assert/strict';
 import { createApp } from './server.js';
 
@@ -95,4 +96,42 @@ test('attempt limits are per visitor address behind a proxy', async (t) => {
   for (let i = 0; i < 10; i++) assert.equal(await login('1.1.1.1'), 401);
   assert.equal(await login('1.1.1.1'), 429);
   assert.equal(await login('2.2.2.2'), 401);
+});
+
+test('card payment: paid, abandoned and switched to cash', async (t) => {
+  const sessions = new Map();
+  const fake = http.createServer(async (req, res) => {
+    const [, id, expire] = /sessions\/?([^/]*)(\/expire)?$/.exec(req.url);
+    let form = '';
+    for await (const c of req) form += c;
+    let s = sessions.get(id);
+    if (!id) {
+      s = { id: `cs_${sessions.size}`, url: 'https://pay.example', status: 'open', payment_status: 'unpaid', form: new URLSearchParams(form) };
+      sessions.set(s.id, s);
+    }
+    if (expire) s.status = 'expired';
+    res.end(JSON.stringify(s));
+  });
+  await new Promise((r) => fake.listen(0, r));
+  const app = createApp({ dbFile: ':memory:', password: 'pw', stripeKey: 'sk_test', stripeApi: `http://localhost:${fake.address().port}`, now: () => new Date('2030-01-07T10:10:00Z') });
+  await new Promise((r) => app.listen(0, r));
+  t.after(() => { for (const s of [app, fake]) { s.closeAllConnections(); s.close(); } });
+  const call = async (path, body) => (await fetch(`http://localhost:${app.address().port}/api/${path}`, {
+    method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) })).json();
+  const card = { ...job, pay: 'online' };
+
+  const paid = await call('bookings', card);
+  assert.equal(paid.payUrl, 'https://pay.example');
+  assert.equal(sessions.get('cs_0').form.get('line_items[0][price_data][unit_amount]'), '5000');
+  assert.equal((await call(`bookings/${paid.token}`)).paid, 0);
+  sessions.get('cs_0').payment_status = 'paid';
+  assert.equal((await call(`bookings/${paid.token}`)).paid, 1);
+
+  const abandoned = await call('bookings', { ...card, time: '12:00' });
+  sessions.get('cs_1').status = 'expired';
+  assert.equal((await call(`bookings/${abandoned.token}`)).status, 'cancelled');
+
+  const switched = await call('bookings', { ...card, time: '14:00' });
+  assert.equal((await call(`bookings/${switched.token}/cash`, {})).pay, 'cash');
+  assert.equal(sessions.get('cs_2').status, 'expired');
 });
