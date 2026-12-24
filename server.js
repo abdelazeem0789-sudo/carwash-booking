@@ -408,7 +408,7 @@ export function createApp({ dbFile, password, trustProxy = false, ipHeader = 'x-
 <h2>What we collect</h2><p>When you book, we collect your name, phone number, car and plate, any notes you write and, if we come to you, the address where the car is.</p>
 <h2>Why</h2><p>To carry out your booking and to contact you about it. We do not sell your details or use them for advertising.</p>
 <h2>Who can see it</h2><p>${h(s.name)}, and the company that hosts this app for us. Anyone you give your booking link to can see that booking.</p>
-${stripeKey ? '<h2>Card payments</h2><p>If you pay online, you enter your card on a page run by Stripe, which processes the payment. We never see or keep your card number.</p>\n' : ''}<h2>Cookies</h2><p>Customers get no cookies. A sign-in cookie is used only on the staff page.</p>
+${stripeKey ? '<h2>Card payments</h2><p>If you pay online, you pay by card, Apple Pay or Google Pay on a page run by Stripe, which processes the payment. We never see or keep your card number.</p>\n' : ''}<h2>Cookies</h2><p>Customers get no cookies. A sign-in cookie is used only on the staff page.</p>
 <h2>How long we keep it</h2><p>Bookings are kept until we delete them.</p>
 <h2>Your choices</h2><p>To see, correct or delete your details, ${contact}.</p></main></body></html>`;
   };

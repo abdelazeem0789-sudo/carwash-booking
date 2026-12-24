@@ -39,7 +39,7 @@ Use any host that runs a Dockerfile and gives you a **persistent disk or volume*
 
 ## Payment
 
-Customers choose cash or, when `STRIPE_SECRET_KEY` is set, online card payment on Stripe's checkout page. An unpaid card booking is released after about 30 minutes. Refund cancelled jobs from your Stripe dashboard. No webhook is needed.
+Customers choose cash or, when `STRIPE_SECRET_KEY` is set, online payment on Stripe's checkout page: card, Apple Pay or Google Pay. Stripe shows the wallet buttons on devices that have one set up, as long as the wallets are on in your Stripe payment method settings. An unpaid card booking is released after about 30 minutes. Refund cancelled jobs from your Stripe dashboard. No webhook is needed.
 
 ## Install it on a phone
 

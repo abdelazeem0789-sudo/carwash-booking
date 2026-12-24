@@ -42,7 +42,7 @@ function bookingPage() {
         <div id="slots" class="slots" aria-live="polite"></div>
       </fieldset>
       ${shop.online ? `<fieldset><legend>Payment</legend><div class="row">
-        ${radio('pay', 'online', true, 'Pay online', 'By card, now', '')}
+        ${radio('pay', 'online', true, 'Pay online', 'Apple Pay, Google Pay or card', '')}
         ${radio('pay', 'cash', false, 'Cash', 'When the job is done', '')}</div>
       </fieldset>` : ''}
       <fieldset><legend>Your details</legend>
@@ -100,7 +100,7 @@ function refresh() {
     <p class="muted">Takes about ${length(items.reduce((n, x) => n + x.minutes, 0))}</p>`;
   const online = state.pay === 'online';
   $('#submit').textContent = online ? 'Book and pay' : 'Book wash';
-  $('#payNote').textContent = online ? 'Next you’ll enter your card on Stripe’s secure page.' : 'Pay the washer in cash when the job is done.';
+  $('#payNote').textContent = online ? 'Next you’ll pay on Stripe’s secure page.' : 'Pay the washer in cash when the job is done.';
 }
 
 async function loadSlots() {

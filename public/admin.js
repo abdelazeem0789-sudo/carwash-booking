@@ -140,7 +140,7 @@ async function settings() {
       <div class="two">${field('Phone', 'phone', s.phone, 'type="tel" maxlength="40"')}${field('Currency code', 'currency', s.currency, 'required maxlength="3"')}</div>
       ${field('Shop address', 'address', s.address, 'maxlength="200"')}
       ${field('Time zone', 'timezone', s.timezone, 'required list="zones"')}<datalist id="zones">${Intl.supportedValuesOf('timeZone').map((z) => `<option value="${z}">`).join('')}</datalist></fieldset>
-    <fieldset><legend>Payment</legend><p>${online ? 'Customers can pay online by card or in cash. Card payments and refunds are in your Stripe dashboard.'
+    <fieldset><legend>Payment</legend><p>${online ? 'Customers can pay online (card, Apple Pay or Google Pay) or in cash. Online payments and refunds are in your Stripe dashboard.'
       : 'Customers can only pay cash. To take cards, add the variable STRIPE_SECRET_KEY to the app and redeploy.'}</p></fieldset>
     <fieldset><legend>Where you wash</legend>${check('Customers bring the car to the shop', 'shop', s.shop)}${check('I go to the customer', 'mobile', s.mobile)}
       ${field('Travel fee', 'mobileFee', s.mobileFee / 100, 'type="number" min="0" step="0.01" required')}</fieldset>
