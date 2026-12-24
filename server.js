@@ -21,6 +21,10 @@ const DEFAULTS = {
   shop: true,
   mobile: true,
   mobileFee: 500,
+  // Where customers send bank transfers. Only the owner can change these.
+  bankHolder: '',
+  bankSort: '',
+  bankAccount: '',
   hours: Array.from({ length: 7 }, () => ({ closed: false, open: '09:00', close: '18:00' })), // index 0 = Sunday
   closedDates: [],
   sizes: [
@@ -188,7 +192,11 @@ export function createApp({ dbFile, password, trustProxy = false, ipHeader = 'x-
   }
 
   const shape = ({ session, ...b }) => ({ ...b, start: toTime(b.start), end: toTime(b.start + b.minutes), addons: JSON.parse(b.addons) });
-  const forCustomer = ({ id, created, ...b }) => ({ ...b, ref: id });
+  const forCustomer = ({ id, created, ...b }) => {
+    const { bankHolder: holder, bankSort: sort, bankAccount: account } = settings();
+    const transfer = b.pay === 'bank' && !b.paid && !['cancelled', 'no_show'].includes(b.status) && account;
+    return { ...b, ref: id, ...(transfer && { bankDetails: { holder, sort, account } }) };
+  };
 
   // Attempts per address inside a sliding window.
   const hits = new Map();
@@ -216,6 +224,10 @@ export function createApp({ dbFile, password, trustProxy = false, ipHeader = 'x-
     s.currency = b.currency.toUpperCase();
     try { new Intl.DateTimeFormat('en', { timeZone: text(b.timezone, 'a time zone', 60) }); } catch { throw new Bad('Choose a time zone from the list.'); }
     s.timezone = b.timezone.trim();
+    s.bankHolder = text(b.bankHolder, 'the account name', 80, false);
+    s.bankSort = text(b.bankSort, 'the sort code', 20, false);
+    s.bankAccount = text(b.bankAccount, 'the account number', 40, false);
+    if (!s.bankHolder !== !s.bankAccount || (s.bankSort && !s.bankAccount)) throw new Bad('For bank transfer, enter both the account name and the account number.');
     s.capacity = int(b.capacity, 'cars at the same time', 1, 50);
     s.daysAhead = int(b.daysAhead, 'how far ahead people can book', 1, 365);
     s.shop = !!b.shop;
@@ -240,8 +252,9 @@ export function createApp({ dbFile, password, trustProxy = false, ipHeader = 'x-
   }
 
   const publicSettings = (s) => {
-    const { capacity, closedDates, ...rest } = s;
-    return { ...rest, online: !!stripeKey, today: localNow(s).date };
+    // The account itself is only shown to someone who has booked and chosen to pay that way.
+    const { capacity, closedDates, bankHolder, bankSort, bankAccount, ...rest } = s;
+    return { ...rest, online: !!stripeKey, bank: !!bankAccount, today: localNow(s).date };
   };
 
   async function api(req, res, url) {
@@ -272,7 +285,8 @@ export function createApp({ dbFile, password, trustProxy = false, ipHeader = 'x-
       const address = body.place === 'mobile' ? text(body.address, 'the address where the car is', 200) : '';
       const notes = text(body.notes, 'notes', 500, false);
       const pay = body.pay ?? 'cash';
-      if (!['cash', 'online'].includes(pay) || (pay === 'online' && !(stripeKey && q.total > 0))) throw new Bad('Choose how to pay.');
+      const offered = { cash: true, online: stripeKey && q.total > 0, bank: s.bankAccount && q.total > 0 };
+      if (!Object.hasOwn(offered, pay) || !offered[pay]) throw new Bad('Choose how to pay.');
       // No await between this check and the insert, so two people cannot take the same slot.
       if (!slots(s, body.date, q.minutes).includes(body.time)) throw new Bad('That time has just been taken. Choose another one.', 409);
       limit(`book:${ip}`, 10, 36e5);
@@ -280,7 +294,7 @@ export function createApp({ dbFile, password, trustProxy = false, ipHeader = 'x-
       const { lastInsertRowid: id } = db.prepare(`INSERT INTO bookings (token, date, start, minutes, service, addons, size, place, address, name, phone, vehicle, notes, total, currency, created, pay)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(token, body.date, toMin(body.time), q.minutes, q.service.name,
         JSON.stringify(q.addons.map((a) => a.name)), q.size.name, body.place, address, name, phone, vehicle, notes, q.total, s.currency, now().toISOString(), pay);
-      if (pay === 'cash') return { token };
+      if (pay !== 'online') return { token };
       const back = `${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host}/#${token}`;
       try {
         const session = await stripe('', {
@@ -363,6 +377,14 @@ export function createApp({ dbFile, password, trustProxy = false, ipHeader = 'x-
         if (['cancelled', 'no_show'].includes(body.status)) await closePayment(b);
         return shape(getBooking(b.id));
       }
+      // The owner confirms a bank transfer after seeing it arrive.
+      if ((m = /^\/api\/admin\/jobs\/(\d+)\/paid$/.exec(p)) && req.method === 'POST') {
+        const b = getBooking(Number(m[1]));
+        if (!b) throw new Bad('Job not found.', 404);
+        if (b.pay !== 'bank') throw new Bad('Only bank transfers are marked by hand.', 409);
+        db.prepare('UPDATE bookings SET paid = ? WHERE id = ?').run(body.paid ? 1 : 0, b.id);
+        return shape(getBooking(b.id));
+      }
       if (key === 'GET /api/admin/settings') return { settings: settings(), services: services(), online: !!stripeKey };
       if (key === 'POST /api/admin/settings') {
         const s = cleanSettings(body);
@@ -408,7 +430,7 @@ export function createApp({ dbFile, password, trustProxy = false, ipHeader = 'x-
 <h2>What we collect</h2><p>When you book, we collect your name, phone number, car and plate, any notes you write and, if we come to you, the address where the car is.</p>
 <h2>Why</h2><p>To carry out your booking and to contact you about it. We do not sell your details or use them for advertising.</p>
 <h2>Who can see it</h2><p>${h(s.name)}, and the company that hosts this app for us. Anyone you give your booking link to can see that booking.</p>
-${stripeKey ? '<h2>Card payments</h2><p>If you pay online, you pay by card, Apple Pay or Google Pay on a page run by Stripe, which processes the payment. We never see or keep your card number.</p>\n' : ''}<h2>Cookies</h2><p>Customers get no cookies. A sign-in cookie is used only on the staff page.</p>
+${stripeKey ? '<h2>Card payments</h2><p>If you pay online, you pay by card, Apple Pay or Google Pay on a page run by Stripe, which processes the payment. We never see or keep your card number.</p>\n' : ''}${s.bankAccount ? '<h2>Bank transfers</h2><p>If you pay by bank transfer, your bank shows us the name on your account and the reference you use.</p>\n' : ''}<h2>Cookies</h2><p>Customers get no cookies. A sign-in cookie is used only on the staff page.</p>
 <h2>How long we keep it</h2><p>Bookings are kept until we delete them.</p>
 <h2>Your choices</h2><p>To see, correct or delete your details, ${contact}.</p></main></body></html>`;
   };
